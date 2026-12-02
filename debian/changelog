@@ -1,3 +1,19 @@
+unity-session (49.4+unity3) resolute; urgency=medium
+
+  * unity.session: X-Unity-AutostartBySystemd=true. systemd's xdg-autostart
+    generator already launches the autostart entries; cinnamon-session
+    (>= 6.4.2-1+unity11) then launches only the X-systemd-skip entries and
+    compares the desktop names one by one, so every entry has one launcher
+    (UNITY-20261017-001).
+  * Drop-ins for the systemd-launched autostart entries that ask for
+    X-GNOME-AutoRestart (a11y-profile-manager-indicator, nemo-desktop,
+    onboard, unity-indicator-appearance): Restart=on-failure, RestartSec=1s.
+  * Depends cinnamon-session (>= 6.4.2-1+unity11), unity-settings-daemon
+    (>= 15.04.1+21.10.20220802-0ubuntu7+unity18); Breaks light-locker
+    (<< 1.8.0-3ubuntu4+unity6), which has no Unity-only autostart entry.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Wed, 02 Dec 2026 17:52:47 +0000
+
 unity-session (49.4+unity2) resolute; urgency=medium
 
   * Recommends libunity-gtk4-menu0, the Unity session's GTK4 global menu
