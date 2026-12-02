@@ -1,4 +1,15 @@
 #!/usr/bin/make -f
 
+# Autostart entries launched by systemd in the Unity session that ask for
+# X-GNOME-AutoRestart: systemd's generated units have Restart=no.
+AUTORESTART = a11y-profile-manager-indicator-autostart nemo-unity-autostart \
+	onboard-autostart unity-indicator-appearance
+
 %:
 	dh $@
+
+execute_after_dh_install:
+	for app in $(AUTORESTART); do \
+		dir="debian/unity-session/usr/lib/systemd/user/app-$$(echo $$app | sed 's/-/\\x2d/g')@autostart.service.d"; \
+		install -D -m 644 autostart-restart.conf "$$dir/50-unity-restart.conf"; \
+	done
