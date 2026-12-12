@@ -38,9 +38,13 @@ systemctl --user list-unit-files --no-legend | while read unit status _; do
 done
 systemctl --user daemon-reload
 
+# an earlier session in this user manager left its gone XSMP socket
+systemctl --user unset-environment SESSION_MANAGER || true
+
 systemctl --user start --wait "$1"
 
 dbus-update-activation-environment --systemd GNOME_DESKTOP_SESSION_ID=
+systemctl --user unset-environment SESSION_MANAGER || true
 
 # Delay killing the X server until all graphical units stopped
 systemctl --user stop graphical-session-pre.target
