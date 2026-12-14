@@ -1,3 +1,18 @@
+unity-session (49.4+unity5) resolute; urgency=medium
+
+  * unity7.service drop-in 50-unity-session-no-restart-on-x-loss.conf:
+    RestartPreventExitStatus=1, TimeoutStopSec=15s. compiz exits with
+    status 1 when its X server goes away; restarting it then started a
+    compiz that blocked in D-Bus activations while the next session's
+    units were starting, so a lightdm restart under a starting session
+    held the next desktop for about 2 minutes. Crashes end with a signal
+    and are still restarted. Known limit: a crashed compiz whose restart
+    loses the race for the window manager selection exits 1 and stays
+    down until the next login (not seen in 10 crashes)
+    (UNITY-20261212-020).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 14 Dec 2026 08:34:16 +0000
+
 unity-session (49.4+unity4) resolute; urgency=medium
 
   * run-systemd-session: unset SESSION_MANAGER in the systemd user
