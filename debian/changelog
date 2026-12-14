@@ -1,3 +1,16 @@
+unity-session (49.4+unity6) resolute; urgency=medium
+
+  * Drop-in app-gnome-.scope.d/50-unity-session.conf: PartOf=
+    graphical-session.target, CollectMode=inactive-or-failed,
+    TimeoutStopSec=5s, the values gnome-session-common gives GNOME. An
+    app-gnome-*.scope had no PartOf in the Unity session and outlived the
+    logout while the user manager stayed. Nothing in the Unity session
+    creates such scopes yet; unity will place launched applications in
+    them (UNITY-20261212-022). LibreOffice with unsaved work stops in
+    0.1-0.2 s at logout with 5 s as with 15 s (UNITY-20261214-008).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 14 Dec 2026 14:44:56 +0000
+
 unity-session (49.4+unity5) resolute; urgency=medium
 
   * unity7.service drop-in 50-unity-session-no-restart-on-x-loss.conf:
