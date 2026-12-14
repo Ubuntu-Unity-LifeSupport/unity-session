@@ -17,3 +17,5 @@ execute_after_dh_install:
 		debian/unity-session/usr/lib/systemd/user/unity7.service.d/50-unity-session-no-restart-on-x-loss.conf
 	install -D -m 644 unity-panel-service-stop-timeout.conf \
 		debian/unity-session/usr/lib/systemd/user/unity-panel-service.service.d/50-unity-session-stop-timeout.conf
+	install -D -m 644 app-gnome-scope.conf \
+		debian/unity-session/usr/lib/systemd/user/app-gnome-.scope.d/50-unity-session.conf
