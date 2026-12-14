@@ -15,8 +15,16 @@ unity-session (49.4+unity5) resolute; urgency=medium
     boot and 18-36 s on a boot with 30+ sessions, slowed by other units'
     restart loops; one 5 s stop timeout of an autostart unit remains
     (UNITY-20261212-020).
+  * unity-panel-service.service drop-in 50-unity-session-stop-timeout.conf:
+    TimeoutStopSec=15s. After an X loss unity-panel-service is still
+    restarted, and a restarted panel blocked in a synchronous D-Bus
+    activation ignored SIGTERM and held the next session until its 90 s
+    stop timeout (once, 96 s to the next desktop). The restart loop and
+    the synchronous activations remain (UNITY-20261214-001); the stop is
+    now bounded by 15 s instead of 90 s. A normal panel stop takes under
+    2 s. unity-panel-service-lockscreen.service is unchanged.
 
- -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 14 Dec 2026 10:31:26 +0000
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 14 Dec 2026 10:46:06 +0000
 
 unity-session (49.4+unity4) resolute; urgency=medium
 
