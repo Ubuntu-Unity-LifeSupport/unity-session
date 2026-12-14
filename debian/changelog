@@ -8,10 +8,15 @@ unity-session (49.4+unity5) resolute; urgency=medium
     held the next desktop for about 2 minutes. Crashes end with a signal
     and are still restarted. Known limit: a crashed compiz whose restart
     loses the race for the window manager selection exits 1 and stays
-    down until the next login (not seen in 10 crashes)
+    down until the next login (not seen in 20 crashes).
+    Measured on target2: the trigger pattern, 9 of 10 boots held about
+    2 minutes before, now 0 of 10 with a unity7 restart or a stop
+    timeout; after X loss the next desktop came in 7.6-10.2 s on a fresh
+    boot and 18-36 s on a boot with 30+ sessions, slowed by other units'
+    restart loops; one 5 s stop timeout of an autostart unit remains
     (UNITY-20261212-020).
 
- -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 14 Dec 2026 08:34:16 +0000
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 14 Dec 2026 10:31:26 +0000
 
 unity-session (49.4+unity4) resolute; urgency=medium
 
