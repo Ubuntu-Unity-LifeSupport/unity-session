@@ -1,3 +1,19 @@
+unity-session (49.4+unity7) resolute; urgency=medium
+
+  * Drop-ins 50-unity-session-no-restart-on-x-loss.conf for bamfdaemon,
+    unity-panel-service, unity-settings-daemon and indicator-keyboard, and
+    RestartPreventExitStatus=1 for the autostart programs that are restarted:
+    a program that exits because its X server is gone is no longer
+    restarted into the ending session (restart storms, bamf left unavailable
+    for the next session, a panel stalling for 15 s). A crash is still
+    restarted. The drop-ins apply to every session of the user manager
+    (UNITY-20261214-001).
+  * run-systemd-session: reset failed and stopped session units at session
+    start; the old loop never reset any, and a stopped unit kept the start
+    limit of the previous session.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Tue, 15 Dec 2026 21:52:13 +0000
+
 unity-session (49.4+unity6) resolute; urgency=medium
 
   * Drop-in app-gnome-.scope.d/50-unity-session.conf: PartOf=
