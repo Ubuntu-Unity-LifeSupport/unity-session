@@ -16,11 +16,14 @@ for target in graphical-session.target graphical-session-pre.target; do
     fi
 done
 
-# robustness: if the previous graphical session left some failed units,
-# reset them so that they don't break this startup
-for unit in $(systemctl --user --no-legend --state=failed list-units | cut -f1 -d' '); do
-    if [ "$(systemctl --user show -p PartOf --value $unit)" = "graphical-session.target" ]; then
-        systemctl --user reset-failed $unit
+# robustness: reset the units the previous graphical session left failed or
+# stopped (all of them are stopped by now), which also clears their start
+# limit, so that it doesn't break this startup. --plain: without it the first
+# column of a failed unit is a status mark. Units with several PartOf= are
+# skipped.
+for unit in $(systemctl --user --all --plain --no-legend --state=inactive,failed list-units | awk '{print $1}'); do
+    if [ "$(systemctl --user show -p PartOf --value "$unit")" = "graphical-session.target" ]; then
+        systemctl --user reset-failed "$unit" || true
     fi
 done
 
