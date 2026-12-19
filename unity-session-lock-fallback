@@ -1,0 +1,266 @@
+#!/usr/bin/python3 -I
+# Locks an active Unity session through LightDM when a lock request or a
+# suspend left it unlocked.
+#
+#   sleep-pre          from the systemd-sleep hook, as root, before every sleep
+#   watch              the system service: logind's Lock signals
+#   user-check MODE    internal: run with the session owner's ids; prints
+#                      "lock" or "nolock" from the owner's own settings
+import grp
+import os
+import pwd
+import signal
+import subprocess
+import sys
+import time
+
+from gi.repository import Gio, GLib
+
+try:
+    from gi.repository import GioUnix
+    DesktopAppInfo = GioUnix.DesktopAppInfo
+except ImportError:
+    DesktopAppInfo = Gio.DesktopAppInfo
+
+LOGIND = 'org.freedesktop.login1'
+LOGIND_SESSION = 'org.freedesktop.login1.Session'
+DM = 'org.freedesktop.DisplayManager'
+TIMEOUT_MS = 2000
+HOOK_CAP_S = 5
+GRACE_MS = 2000
+SETTLE_S = 0.5
+USER_CHECK_S = 2
+
+children = set()
+
+
+def log(msg):
+    print('unity-session-lock-fallback: ' + msg, file=sys.stderr, flush=True)
+
+
+def call(conn, name, path, iface, method, args, reply):
+    return conn.call_sync(name, path, iface, method, args,
+                          GLib.VariantType(reply) if reply else None,
+                          Gio.DBusCallFlags.NONE, TIMEOUT_MS, None)
+
+
+def props(conn, name, path, iface):
+    return call(conn, name, path, 'org.freedesktop.DBus.Properties', 'GetAll',
+                GLib.Variant('(s)', (iface,)), '(a{sv})').unpack()[0]
+
+
+def session_paths(conn):
+    reply = call(conn, LOGIND, '/org/freedesktop/login1', 'org.freedesktop.login1.Manager',
+                 'ListSessions', None, '(a(susso))')
+    return [s[4] for s in reply.unpack()[0]]
+
+
+def unlocked_unity_session(p):
+    return (p.get('Class') == 'user' and p.get('Type') == 'x11' and not p.get('Remote', True)
+            and p.get('Desktop') == 'unity' and p.get('Seat', ('', '/'))[0] != ''
+            and p.get('Active', False) and not p.get('LockedHint', True))
+
+
+def excluded_user(name):
+    if name.startswith('guest-'):
+        return 'guest account'
+    try:
+        group = grp.getgrnam('nopasswdlogin')
+    except KeyError:
+        return None
+    try:
+        user = pwd.getpwnam(name)
+    except KeyError:
+        return None  # not excluded; the settings check locks for an unknown owner
+    if name in group.gr_mem or user.pw_gid == group.gr_gid:
+        return 'nopasswdlogin'
+    return None
+
+
+def kill_children():
+    for pid in list(children):
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def user_check(uid, mode):
+    """The owner's settings, read with the owner's ids; any failure means lock."""
+    try:
+        if not uid:
+            raise KeyError(uid)
+        user = pwd.getpwuid(uid)
+    except KeyError:
+        return 'lock', 'session owner unknown'
+    cmd = ['setpriv', '--reuid', str(uid), '--regid', str(user.pw_gid), '--init-groups', '--reset-env', '--',
+           '/usr/bin/env', 'XDG_RUNTIME_DIR=/run/user/%d' % uid, 'DBUS_SESSION_BUS_ADDRESS=disabled:',
+           'XDG_CURRENT_DESKTOP=Unity:Unity7:ubuntu',
+           '/usr/bin/python3', '-I', os.path.realpath(__file__), 'user-check', mode]
+    try:
+        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, cwd='/', start_new_session=True)
+    except OSError as e:
+        return 'lock', 'settings not read (%s)' % e.strerror
+    children.add(child.pid)
+    try:
+        out, _ = child.communicate(timeout=USER_CHECK_S)
+    except subprocess.TimeoutExpired:
+        kill_children()
+        child.wait()
+        return 'lock', 'settings not read in time'
+    finally:
+        children.discard(child.pid)
+    answer = out.decode('ascii', 'replace').strip()
+    if answer == 'nolock':
+        return 'nolock', 'disabled in the user settings'
+    if answer == 'lock':
+        return 'lock', 'user settings'
+    return 'lock', 'settings not read'
+
+
+def lock_session(conn, path, mode, wait):
+    trigger = 'suspend' if mode == 'suspend' else 'lock request'
+    p = props(conn, LOGIND, path, LOGIND_SESSION)
+    name, uid = p.get('Name', ''), p.get('User', (None, '/'))[0]
+    sid = p.get('Id', '?')
+    why = excluded_user(name)
+    if why:
+        log('session %s (%s): %s, not locked: %s' % (sid, name, trigger, why))
+        return
+    decision, reason = user_check(uid, mode)
+    if decision != 'lock':
+        log('session %s (%s): %s, not locked: %s' % (sid, name, trigger, reason))
+        return
+    # The state again, right before acting: a locker may have locked it meanwhile.
+    if not unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
+        log('session %s (%s): %s, already locked or inactive' % (sid, name, trigger))
+        return
+    dm_sessions = call(conn, DM, '/org/freedesktop/DisplayManager', 'org.freedesktop.DBus.Properties', 'Get',
+                       GLib.Variant('(ss)', (DM, 'Sessions')), '(v)').unpack()[0]
+    targets = [s for s in dm_sessions
+               if props(conn, DM, s, DM + '.Session').get('UserName') == name]
+    if not targets:
+        log('session %s (%s): %s, no display manager session to lock' % (sid, name, trigger))
+        return
+    locked = 0
+    for s in targets:
+        try:
+            call(conn, DM, s, DM + '.Session', 'Lock', None, None)
+            locked += 1
+        except GLib.Error as e:
+            log('session %s (%s): %s, %s: %s' % (sid, name, trigger, s, e.message))
+    log('session %s (%s): %s with no lock in place, %d of %d display manager sessions locked (%s)'
+        % (sid, name, trigger, locked, len(targets), reason))
+    if wait and locked:
+        while props(conn, LOGIND, path, LOGIND_SESSION).get('Active', False):
+            time.sleep(0.05)
+
+
+def sleep_pre():
+    signal.signal(signal.SIGALRM, lambda *a: (kill_children(), os._exit(0)))
+    signal.alarm(HOOK_CAP_S)
+    conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    for path in session_paths(conn):
+        try:
+            if not unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
+                continue
+            # Give a screen locker that is locking right now a moment.
+            settled = time.monotonic() + SETTLE_S
+            while time.monotonic() < settled:
+                time.sleep(0.05)
+                if not unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
+                    break
+            else:
+                lock_session(conn, path, 'suspend', True)
+        except Exception as e:
+            log('session %s: %s' % (path, e))
+
+
+def watch():
+    conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    pending = set()
+
+    def check(path):
+        pending.discard(path)
+        try:
+            if unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
+                lock_session(conn, path, 'lock', False)
+        except Exception as e:
+            log('session %s: %s' % (path, e))
+        return False
+
+    def on_lock(_conn, _sender, path, _iface, _member, _params):
+        # One check per session at a time: repeated requests do not queue up.
+        if path not in pending:
+            pending.add(path)
+            GLib.timeout_add(GRACE_MS, check, path)
+
+    # The sender is logind's own connection: a Lock signal from anyone else is ignored.
+    conn.signal_subscribe(LOGIND, LOGIND_SESSION, 'Lock', None, None, Gio.DBusSignalFlags.NONE, on_lock)
+    GLib.MainLoop().run()
+
+
+def autostart_enabled(names):
+    dirs = [GLib.get_user_config_dir()] + list(GLib.get_system_config_dirs())
+    for name in names:
+        for d in dirs:
+            f = os.path.join(d, 'autostart', name)
+            if not os.path.exists(f):
+                continue
+            # The calls cinnamon-session makes, with the session's XDG_CURRENT_DESKTOP.
+            info = DesktopAppInfo.new_from_filename(f)
+            if info is None or info.get_is_hidden():
+                break
+            if info.has_key('X-GNOME-Autostart-enabled') and not info.get_boolean('X-GNOME-Autostart-enabled'):
+                break
+            if info.get_show_in('GNOME') or info.get_show_in(None):
+                return True
+            break
+    return False
+
+
+def setting(schema, key):
+    source = Gio.SettingsSchemaSource.get_default()
+    found = source.lookup(schema, True) if source else None
+    if found is None or not found.has_key(key):
+        raise KeyError(schema + ' ' + key)
+    return Gio.Settings.new(schema).get_boolean(key)
+
+
+def user_check_main(mode):
+    try:
+        if setting('org.gnome.desktop.lockdown', 'disable-lock-screen'):
+            print('nolock')
+            return
+        if mode == 'suspend':
+            if autostart_enabled(['light-locker-unity.desktop', 'light-locker.desktop']):
+                on = setting('apps.light-locker', 'lock-on-suspend')
+            else:
+                on = setting('org.gnome.desktop.screensaver', 'ubuntu-lock-on-suspend')
+            if not on:
+                print('nolock')
+                return
+    except Exception:
+        pass
+    print('lock')
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else ''
+    if mode == 'user-check' and len(sys.argv) == 3:
+        user_check_main(sys.argv[2])
+    elif mode == 'sleep-pre':
+        try:
+            sleep_pre()
+        except Exception as e:
+            log(str(e))
+    elif mode == 'watch':
+        watch()
+    else:
+        print('usage: unity-session-lock-fallback sleep-pre|watch|user-check MODE', file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == '__main__':
+    main()

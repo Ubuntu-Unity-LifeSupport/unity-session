@@ -1,0 +1,5 @@
+#!/bin/sh
+# Before a sleep: lock an active Unity session that no screen locker locked.
+[ "$1" = pre ] || exit 0
+# The helper stops itself; this bounds the sleep's delay whatever happens.
+exec /usr/bin/timeout -s KILL 7 /usr/bin/python3 -I /usr/libexec/unity-session-lock-fallback sleep-pre

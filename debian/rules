@@ -9,6 +9,8 @@ AUTORESTART = a11y-profile-manager-indicator-autostart nemo-unity-autostart \
 	dh $@
 
 execute_after_dh_install:
+	install -D -m 755 unity-session-lock-fallback.sleep \
+		debian/unity-session/usr/lib/systemd/system-sleep/unity-session-lock-fallback
 	for app in $(AUTORESTART); do \
 		dir="debian/unity-session/usr/lib/systemd/user/app-$$(echo $$app | sed 's/-/\\x2d/g')@autostart.service.d"; \
 		install -D -m 644 autostart-restart.conf "$$dir/50-unity-restart.conf"; \
@@ -23,3 +25,6 @@ execute_after_dh_install:
 		install -D -m 644 session-no-restart-on-x-loss.conf \
 			debian/unity-session/usr/lib/systemd/user/$$unit.service.d/50-unity-session-no-restart-on-x-loss.conf; \
 	done
+
+override_dh_installsystemd:
+	dh_installsystemd --name=unity-session-lock-fallback --restart-after-upgrade
