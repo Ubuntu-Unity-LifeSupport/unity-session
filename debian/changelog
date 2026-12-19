@@ -1,3 +1,16 @@
+unity-session (49.4+unity9) resolute; urgency=medium
+
+  * Make Super+Space, the session's default layout-switch key, switch
+    keyboard layouts at the login and unlock screen too, instead of typing a
+    space into the password field: a LightDM greeter-setup-script adds the
+    xkb option grp:win_space_toggle to the greeter's X server
+    (UNITY-20261219-003). Where /etc/default/keyboard already sets a switch
+    key, such as Alt+Shift, both keys work there. With a single keyboard
+    layout, Super+Space at the greeter now types nothing instead of a space.
+  * debian/control: depend on x11-xkb-utils for setxkbmap.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 19 Dec 2026 20:35:36 +0000
+
 unity-session (49.4+unity8) resolute; urgency=medium
 
   * Lock the session when a screen lock or a suspend is requested in the first
