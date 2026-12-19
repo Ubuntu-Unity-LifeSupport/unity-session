@@ -1,3 +1,14 @@
+unity-session (49.4+unity8) resolute; urgency=medium
+
+  * Lock the session when a screen lock or a suspend is requested in the first
+    moments after login: a system service and a sleep hook lock an active Unity
+    session through LightDM when no screen locker has locked it, following the
+    user's lock-on-suspend and lock-screen settings (UNITY-20261218-001).
+  * debian/unity-session.postrm: when replaced by a version without the
+    service, stop it and remove its links and state.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 19 Dec 2026 14:52:01 +0000
+
 unity-session (49.4+unity7) resolute; urgency=medium
 
   * Drop-ins 50-unity-session-no-restart-on-x-loss.conf for bamfdaemon,
