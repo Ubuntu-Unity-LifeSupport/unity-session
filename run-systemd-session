@@ -44,6 +44,24 @@ systemctl --user daemon-reload
 # an earlier session in this user manager left its gone XSMP socket
 systemctl --user unset-environment SESSION_MANAGER || true
 
+# Bring the user manager's and dbus-daemon's activation environments back to
+# this session's: an earlier session in this user manager may have left other
+# values (dbus-update-activation-environment only sets, and a cinnamon-session
+# that exits late re-exports its old environment, DISPLAY included). The input
+# method variables this session does not have are unset in the manager and
+# emptied in dbus-daemon, which cannot unset.
+dbus-update-activation-environment --systemd --all || true
+im_unset=
+for v in GTK_IM_MODULE QT_IM_MODULE QT_IM_MODULES XMODIFIERS CLUTTER_IM_MODULE SDL_IM_MODULE GLFW_IM_MODULE; do
+    if [ -z "$(printenv "$v")" ]; then
+        im_unset="$im_unset $v"
+    fi
+done
+if [ -n "$im_unset" ]; then
+    systemctl --user unset-environment $im_unset || true
+    dbus-update-activation-environment $(printf '%s= ' $im_unset) || true
+fi
+
 systemctl --user start --wait "$1"
 
 dbus-update-activation-environment --systemd GNOME_DESKTOP_SESSION_ID=
