@@ -19,6 +19,8 @@ Depends: dbus-user-session,
          systemd,
          unity,
          unity-settings-daemon (>= 15.04.1+21.10.20220802-0ubuntu7+unity18),
+# setxkbmap, for the greeter keyboard setup script
+         x11-xkb-utils,
          ${misc:Depends}
 Recommends: libgtk-nocsd0,
             libunity-gtk4-menu0,

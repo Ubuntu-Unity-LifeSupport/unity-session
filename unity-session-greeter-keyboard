@@ -1,0 +1,12 @@
+#!/bin/sh
+# LightDM greeter-setup-script: make Super+Space, the session's default
+# layout-switch key, switch keyboard layouts at the greeter as well, instead of
+# typing a space into the password field. LightDM runs this as root before
+# each greeter, with DISPLAY and XAUTHORITY set, and waits for it, so it must
+# never block and must always succeed.
+command -v setxkbmap >/dev/null 2>&1 || exit 0
+case "$(timeout 5 setxkbmap -query 2>/dev/null)" in
+  *grp:win_space_toggle*) exit 0 ;;
+esac
+timeout 5 setxkbmap -option grp:win_space_toggle >/dev/null 2>&1
+exit 0
