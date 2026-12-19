@@ -1,3 +1,18 @@
+unity-session (49.4+unity10) resolute; urgency=medium
+
+  * run-systemd-session: bring the user manager's input method environment
+    back to the session's at session start (UNITY-20261215-007). A user
+    manager that outlives a logout (a login again within ten seconds,
+    another session, linger) kept the previous session's GTK_IM_MODULE,
+    QT_IM_MODULE, XMODIFIERS and the like after an im-config mode change,
+    because the Xsession import only sets and a cinnamon-session that exits
+    late re-exports its old environment. The Xsession environment is
+    imported again, without the login-session variables, and an input
+    method variable the session does not have takes the user's
+    environment.d value or is unset (emptied in dbus-daemon).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 19 Dec 2026 22:23:41 +0000
+
 unity-session (49.4+unity9) resolute; urgency=medium
 
   * Make Super+Space, the session's default layout-switch key, switch
