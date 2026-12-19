@@ -51,14 +51,23 @@ systemctl --user unset-environment SESSION_MANAGER || true
 # method variable this session does not have takes the user's environment.d
 # value if there is one; otherwise it is emptied in dbus-daemon, which cannot
 # unset and passes the empty value on to the manager, and then unset there.
-dbus-update-activation-environment --systemd --all || true
+# (the login-session specifics are left out, as 95dbus_update-activation-env does)
+(
+    unset XDG_SEAT XDG_SEAT_PATH XDG_SESSION_ID XDG_SESSION_PATH XDG_VTNR
+    dbus-update-activation-environment --systemd --all
+) || true
 envd=$(/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator 2>/dev/null || true)
 im_unset=
 for v in GTK_IM_MODULE QT_IM_MODULE QT_IM_MODULES XMODIFIERS CLUTTER_IM_MODULE SDL_IM_MODULE GLFW_IM_MODULE; do
     if [ -n "$(printenv "$v")" ]; then
         continue
     fi
-    d=$(printf '%s\n' "$envd" | sed -n "s/^$v=//p" | tail -n 1)
+    # the generator prints the value shell-quoted where needed
+    l=$(printf '%s\n' "$envd" | grep "^$v=" | tail -n 1)
+    d=
+    if [ -n "$l" ]; then
+        d=$(eval "$l" && eval "printf '%s' \"\$$v\"") || d=
+    fi
     if [ -n "$d" ]; then
         dbus-update-activation-environment --systemd "$v=$d" || true
     else
