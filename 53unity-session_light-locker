@@ -1,0 +1,17 @@
+# This file is sourced by Xsession(5) and by lightdm-session, not executed.
+#
+# Starts the screen locker of a Unity session here, about ten seconds before
+# the session manager would, so that a lock requested at the start of the
+# session is taken by the locker. Only when the session manager would start
+# it too (the user's autostart settings); the session manager's own start of
+# it then finds it running and exits.
+
+case ":${XDG_CURRENT_DESKTOP-}:" in
+  *:Unity:*)
+    if command -v light-locker >/dev/null 2>&1 &&
+        [ -x /usr/libexec/unity-session-lock-fallback ]; then
+      ( /usr/libexec/unity-session-lock-fallback autostart-check &&
+          exec light-locker ) </dev/null &
+    fi
+    ;;
+esac

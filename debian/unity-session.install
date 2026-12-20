@@ -10,3 +10,4 @@ run-systemd-session usr/libexec
 21_ubuntu-unity.gschema.override usr/share/glib-2.0/schemas
 unity-session-lock-fallback usr/libexec
 unity-session-greeter-keyboard usr/libexec
+53unity-session_light-locker etc/X11/Xsession.d
