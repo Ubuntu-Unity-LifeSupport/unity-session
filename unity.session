@@ -3,3 +3,4 @@ Name=Unity
 RequiredComponents=unity-settings-daemon;
 DesktopName=Unity:Unity7:ubuntu
 X-Unity-AutostartBySystemd=true
+X-Unity-AutostartKeepsGnomeKeys=true

@@ -8,7 +8,7 @@ Standards-Version: 4.7.0
 Package: unity-session
 Architecture: all
 Depends: dbus-user-session,
-         cinnamon-session (>= 6.4.2-1+unity11),
+         cinnamon-session (>= 6.4.2-1+unity13),
 # for org.cinnamon.settings-daemon.plugins.power gschema
          cinnamon-settings-daemon,
 # for org.cinnamon.sounds gschema
