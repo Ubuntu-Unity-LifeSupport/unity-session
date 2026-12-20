@@ -1,3 +1,12 @@
+unity-session (49.4+unity13) resolute; urgency=medium
+
+  * Honour the turned-off, delay and condition keys of autostart entries:
+    cinnamon-session starts such entries in the Unity session instead of
+    systemd, which ignores those keys (UNITY-20261202-005,
+    UNITY-20261202-004). Depends on cinnamon-session (>= 6.4.2-1+unity13).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sun, 20 Dec 2026 06:16:23 +0000
+
 unity-session (49.4+unity12) resolute; urgency=medium
 
   * Start the session's screen locker without GL; it needs none
