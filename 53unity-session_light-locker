@@ -11,7 +11,7 @@ case ":${XDG_CURRENT_DESKTOP-}:" in
     if command -v light-locker >/dev/null 2>&1 &&
         [ -x /usr/libexec/unity-session-lock-fallback ]; then
       ( /usr/libexec/unity-session-lock-fallback autostart-check &&
-          exec light-locker ) </dev/null &
+          exec env GDK_GL=disable light-locker ) </dev/null &
     fi
     ;;
 esac

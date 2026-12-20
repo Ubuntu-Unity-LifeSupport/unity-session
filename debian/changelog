@@ -1,3 +1,10 @@
+unity-session (49.4+unity12) resolute; urgency=medium
+
+  * Start the session's screen locker without GL; it needs none
+    (UNITY-20261220-003).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sun, 20 Dec 2026 01:29:32 +0000
+
 unity-session (49.4+unity11) resolute; urgency=medium
 
   * Screen locking is more reliable in the first seconds of a session and
