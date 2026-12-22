@@ -8,13 +8,17 @@
 #                      "lock" or "nolock" from the owner's own settings
 #   autostart-check    run as the user from Xsession: exits 0 when the
 #                      session's screen locker is to be started
+import time
+
+START = time.monotonic()        # the sleep hook's time counts from here
+
 import grp
 import os
 import pwd
 import signal
 import subprocess
 import sys
-import time
+import threading
 
 from gi.repository import Gio, GLib
 
@@ -30,10 +34,24 @@ LOGIND_MANAGER = 'org.freedesktop.login1.Manager'
 LOGIND_PATH = '/org/freedesktop/login1'
 DM = 'org.freedesktop.DisplayManager'
 TIMEOUT_MS = 2000
-HOOK_CAP_S = 5
-GRACE_MS = 2000
+# The sleep hook's times, from START. No call goes past HOOK_DEADLINE_S less
+# RESERVE_S, which is kept for a last lock request to logind.
+HOOK_DEADLINE_S = 5
+HOOK_STOP_S = 5.5
+RESERVE_S = 0.5
 SETTLE_S = 0.5
+SWITCH_S = 1                    # for a display manager lock to take the seat
 USER_CHECK_S = 2
+GRACE_MS = 2000
+# A display manager that answers later than this may just have carried out
+# another lock request: look at the session again before sending one.
+HOOK_SLOW_S = 0.1
+HOOK_GREETER_S = 1.5
+SLOW_S = 0.2
+DM_SETTLE_S = 5
+PROBE_MS = 1000
+RETRY_DELAYS_S = (2, 4, 8, 16, 30)
+VERIFY_DELAYS_S = (4, 8, 16, 30)
 # While a lock is pending, the session's screen locker is asked again after
 # these delays (the last one repeats), until it has locked; the requests stop
 # after RELOCK_REQUESTS_S without a return to the session.
@@ -41,27 +59,54 @@ RELOCK_REQUEST_DELAYS_S = (2, 4, 8, 16, 30)
 RELOCK_REQUESTS_S = 300
 LOCKERS = ['light-locker-unity.desktop', 'light-locker.desktop']
 
+DM_REQUESTED = 'lock requested through the display manager'
+
 children = set()
+deadline = None                 # the sleep hook's, for calls without a limit
+lock_stage = 'no lock requested'
 
 
 def log(msg):
     print('unity-session-lock-fallback: ' + msg, file=sys.stderr, flush=True)
 
 
-def call(conn, name, path, iface, method, args, reply):
+def step(delays, n):
+    return delays[min(n, len(delays) - 1)]
+
+
+def remaining_ms():
+    return int((deadline - time.monotonic()) * 1000)
+
+
+def call(conn, name, path, iface, method, args, reply, limit=None):
+    if limit is None:
+        limit = TIMEOUT_MS if deadline is None else min(TIMEOUT_MS, remaining_ms())
+    if limit < 1:
+        raise GLib.Error.new_literal(Gio.io_error_quark(), 'no time left', Gio.IOErrorEnum.TIMED_OUT)
     return conn.call_sync(name, path, iface, method, args,
                           GLib.VariantType(reply) if reply else None,
-                          Gio.DBusCallFlags.NONE, TIMEOUT_MS, None)
+                          Gio.DBusCallFlags.NONE, limit, None)
 
 
-def props(conn, name, path, iface):
+def request(conn, name, path, iface, method, args, limit=None):
+    global lock_stage
+    lock_stage = 'lock request sent, no answer'
+    call(conn, name, path, iface, method, args, None, limit)
+    lock_stage = 'lock requested'
+
+
+def request_logind_lock(conn, sid, limit=None):
+    request(conn, LOGIND, LOGIND_PATH, LOGIND_MANAGER, 'LockSession', GLib.Variant('(s)', (sid,)), limit)
+
+
+def props(conn, name, path, iface, limit=None):
     return call(conn, name, path, 'org.freedesktop.DBus.Properties', 'GetAll',
-                GLib.Variant('(s)', (iface,)), '(a{sv})').unpack()[0]
+                GLib.Variant('(s)', (iface,)), '(a{sv})', limit).unpack()[0]
 
 
-def session_paths(conn):
+def session_paths(conn, limit=None):
     reply = call(conn, LOGIND, '/org/freedesktop/login1', 'org.freedesktop.login1.Manager',
-                 'ListSessions', None, '(a(susso))')
+                 'ListSessions', None, '(a(susso))', limit)
     return [s[4] for s in reply.unpack()[0]]
 
 
@@ -100,34 +145,41 @@ def greeter_on_seat(conn, seat):
     return None
 
 
-def dm_session_of(conn, name):
+def dm_session_of(conn, name, limit=None):
     """The display manager session of the user, if exactly one has the name."""
     dm_sessions = call(conn, DM, '/org/freedesktop/DisplayManager', 'org.freedesktop.DBus.Properties', 'Get',
-                       GLib.Variant('(ss)', (DM, 'Sessions')), '(v)').unpack()[0]
+                       GLib.Variant('(ss)', (DM, 'Sessions')), '(v)', limit).unpack()[0]
     targets = [s for s in dm_sessions
-               if props(conn, DM, s, DM + '.Session').get('UserName') == name]
+               if props(conn, DM, s, DM + '.Session', limit).get('UserName') == name]
     return targets[0] if len(targets) == 1 else None, len(targets)
 
 
-def relock(conn, sid, seat, name):
+def relock(conn, sid, seat, name, hold=None, limit=None):
     """Brings the seat's greeter back over the session, or locks it through
     the display manager when there is no greeter. Returns whether the seat
-    was switched away from the session, and what was done."""
+    is being switched away from the session, and what was done.
+
+    hold() gets the seconds that the display manager's session lookup took
+    (each of its calls limited to limit ms); if it returns true, no lock is
+    sent and the first result is None."""
     greeter = greeter_on_seat(conn, seat)
     if greeter:
         # A display manager lock with a greeter in place would queue another
         # greeter, and with it another password after the unlock.
-        call(conn, LOGIND, LOGIND_PATH, LOGIND_MANAGER, 'ActivateSession', GLib.Variant('(s)', (greeter,)), None)
-        call(conn, LOGIND, LOGIND_PATH, LOGIND_MANAGER, 'LockSession', GLib.Variant('(s)', (sid,)), None)
+        request(conn, LOGIND, LOGIND_PATH, LOGIND_MANAGER, 'ActivateSession', GLib.Variant('(s)', (greeter,)))
+        request_logind_lock(conn, sid)
         return True, 'greeter %s brought back' % greeter
-    target, count = dm_session_of(conn, name)
+    asked = time.monotonic()
+    target, count = dm_session_of(conn, name, limit)
     if target is None:
-        call(conn, LOGIND, LOGIND_PATH, LOGIND_MANAGER, 'LockSession', GLib.Variant('(s)', (sid,)), None)
+        request_logind_lock(conn, sid)
         if count:
             return False, 'ambiguous display manager session (%d with the name), lock requested only' % count
         return False, 'no display manager session, lock requested only'
-    call(conn, DM, target, DM + '.Session', 'Lock', None, None)
-    return True, 'locked through the display manager'
+    if hold and hold(time.monotonic() - asked):
+        return None, None
+    request(conn, DM, target, DM + '.Session', 'Lock', None)
+    return True, DM_REQUESTED
 
 
 def excluded_user(name):
@@ -154,7 +206,7 @@ def kill_children():
             pass
 
 
-def user_check(uid, mode):
+def user_check(uid, mode, limit=USER_CHECK_S):
     """The owner's settings, read with the owner's ids; any failure means lock."""
     try:
         if not uid:
@@ -173,10 +225,13 @@ def user_check(uid, mode):
         return 'lock', 'settings not read (%s)' % e.strerror
     children.add(child.pid)
     try:
-        out, _ = child.communicate(timeout=USER_CHECK_S)
+        out, _ = child.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
         kill_children()
-        child.wait()
+        try:
+            child.wait(0.3)
+        except subprocess.TimeoutExpired:
+            pass
         return 'lock', 'settings not read in time'
     finally:
         children.discard(child.pid)
@@ -188,55 +243,97 @@ def user_check(uid, mode):
     return 'lock', 'settings not read'
 
 
-def lock_session(conn, path, mode, wait, decided=None, say=log):
-    """Locks the session if it is still active and unlocked; returns the
-    owner's decision ('lock', 'nolock' or None when nothing was decided) and
-    whether the seat was switched away from the session."""
-    trigger = 'suspend' if mode == 'suspend' else 'lock request'
-    p = props(conn, LOGIND, path, LOGIND_SESSION)
-    name, uid = p.get('Name', ''), p.get('User', (None, '/'))[0]
-    sid = p.get('Id', '?')
+def still_open(conn, path):
+    """Whether a session seen active and unlocked still is; yes if unknown."""
+    try:
+        return unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION))
+    except GLib.Error:
+        return True
+
+
+def wait_closed(conn, path, until):
+    while time.monotonic() < until:
+        if not still_open(conn, path):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def lock_for_sleep(conn, path, p, dm_failed):
+    """Locks a session that was seen active and unlocked (p). Returns whether
+    the display manager failed, now or before (dm_failed)."""
+    name, uid, sid = p.get('Name', ''), p.get('User', (None, '/'))[0], p.get('Id', '?')
+
+    def say(msg):
+        log('session %s (%s): suspend%s' % (sid, name, msg))
+
     why = excluded_user(name)
     if why:
-        say('session %s (%s): %s, not locked: %s' % (sid, name, trigger, why))
-        return 'nolock', False
-    decision, reason = decided or user_check(uid, mode)
+        say(', not locked: ' + why)
+        return dm_failed
+    limit = min(USER_CHECK_S, deadline - SWITCH_S - time.monotonic())
+    decision, reason = user_check(uid, 'suspend', limit) if limit >= 0.3 else ('lock', 'settings not read in time')
     if decision != 'lock':
-        say('session %s (%s): %s, not locked: %s' % (sid, name, trigger, reason))
-        return 'nolock', False
+        say(', not locked: ' + reason)
+        return dm_failed
     # The state again, right before acting: a locker may have locked it meanwhile.
-    if not unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
-        say('session %s (%s): %s, already locked or inactive' % (sid, name, trigger))
-        return None, False
+    if not still_open(conn, path):
+        say(', already locked or inactive')
+        return dm_failed
+
+    def other_greeter(took):
+        return took > HOOK_SLOW_S and wait_closed(
+            conn, path, min(time.monotonic() + HOOK_GREETER_S, deadline - SWITCH_S))
+
+    problem = 'display manager not answering'
+    if not dm_failed:
+        try:
+            switched, done = relock(conn, sid, p.get('Seat', ('', '/'))[0], name, other_greeter)
+        except GLib.Error as e:
+            problem = 'no lock from the display manager (%s)' % e.message
+            dm_failed = True
+        else:
+            if switched is None:
+                say(', already locked or inactive')
+                return False
+            if not switched or wait_closed(conn, path, deadline):
+                if done == DM_REQUESTED:
+                    done = 'locked through the display manager'
+                say(' with no lock in place, %s (%s)' % (done, reason))
+                return False
+            problem = 'no greeter appeared'
+    # The watch service gets a lock request to act on after the sleep.
     try:
-        switched, done = relock(conn, sid, p.get('Seat', ('', '/'))[0], name)
+        request_logind_lock(conn, sid, min(TIMEOUT_MS, max(0, remaining_ms()) + int(RESERVE_S * 1000)))
+        say(' with no lock in place, lock requested through logind; ' + problem)
     except GLib.Error as e:
-        say('session %s (%s): %s with no lock in place, not locked: %s' % (sid, name, trigger, e.message))
-        return None, False
-    say('session %s (%s): %s with no lock in place, %s (%s)' % (sid, name, trigger, done, reason))
-    if wait and switched:
-        settled = time.monotonic() + HOOK_CAP_S
-        while props(conn, LOGIND, path, LOGIND_SESSION).get('Active', False) and time.monotonic() < settled:
-            time.sleep(0.05)
-    return 'lock', switched
+        say(' with no lock in place, not locked: %s; %s' % (problem, e.message))
+    return dm_failed
+
+
+def stop_hook():
+    # A thread: a signal handler would wait for the end of a blocked call.
+    time.sleep(max(0, START + HOOK_STOP_S - time.monotonic()))
+    kill_children()
+    os.write(2, ('unity-session-lock-fallback: sleep hook stopped after %s s: %s\n'
+                 % (HOOK_STOP_S, lock_stage)).encode())
+    os._exit(1)
 
 
 def sleep_pre():
-    signal.signal(signal.SIGALRM, lambda *a: (kill_children(), os._exit(0)))
-    signal.alarm(HOOK_CAP_S)
+    global deadline
+    deadline = START + HOOK_DEADLINE_S - RESERVE_S
+    threading.Thread(target=stop_hook, daemon=True).start()
     conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-    for path in session_paths(conn):
+    dm_failed = False
+    for path in session_paths(conn, remaining_ms()):
         try:
-            if not unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
+            p = props(conn, LOGIND, path, LOGIND_SESSION, remaining_ms())
+            if not unlocked_unity_session(p):
                 continue
             # Give a screen locker that is locking right now a moment.
-            settled = time.monotonic() + SETTLE_S
-            while time.monotonic() < settled:
-                time.sleep(0.05)
-                if not unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
-                    break
-            else:
-                lock_session(conn, path, 'suspend', True)
+            if not wait_closed(conn, path, time.monotonic() + SETTLE_S):
+                dm_failed = lock_for_sleep(conn, path, p, dm_failed)
         except Exception as e:
             log('session %s: %s' % (path, e))
 
@@ -250,7 +347,13 @@ class Pending:
         self.sid, self.seat, self.name, self.uid = sid, seat, name, uid
         self.decided = None     # the owner's settings, read once
         self.last_log = None
-        self.check = 0          # the grace check's timer
+        self.check = 0          # the next check's timer
+        self.check_due = 0
+        self.check_kind = None  # 'grace', 'retry', 'settle' or 'verify'
+        self.failed = False     # the last attempt to lock failed
+        self.settled = False    # waited for locks sent before the failure
+        self.retry_step = 0
+        self.verify_step = 0
         self.request = 0        # the next lock request to the session's locker
         self.request_step = 0
         self.requests_since = time.monotonic()
@@ -262,6 +365,7 @@ def watch():
     pending = {}
     unlocked_at = {}            # path -> when logind last reported an unlock
     requested_at = {}           # path -> when this service last asked for a lock
+    unread = {}                 # path -> timer: a Lock whose session could not be read
 
     def guarded(func):
         # A handler's failure is logged; it never ends the main loop.
@@ -292,7 +396,7 @@ def watch():
 
     def ask_lock(path, sid):
         requested_at[path] = time.monotonic()
-        call(conn, LOGIND, LOGIND_PATH, LOGIND_MANAGER, 'LockSession', GLib.Variant('(s)', (sid,)), None)
+        request_logind_lock(conn, sid)
 
     @guarded
     def request_lock(path, rec):
@@ -324,31 +428,61 @@ def watch():
                 GLib.source_remove(rec.request)
                 rec.request = 0
         if not rec.request:
-            delay = RELOCK_REQUEST_DELAYS_S[min(rec.request_step, len(RELOCK_REQUEST_DELAYS_S) - 1)]
+            delay = step(RELOCK_REQUEST_DELAYS_S, rec.request_step)
             rec.request = GLib.timeout_add_seconds(delay, request_lock, path, rec)
+
+    def arm(path, rec, kind, delay):
+        if rec.check:
+            GLib.source_remove(rec.check)
+        rec.check_kind, rec.check_due = kind, time.monotonic() + delay
+        rec.check = GLib.timeout_add(int(delay * 1000), check, path, rec)
+
+    def attempt(path, rec, say, prefix, hold=None):
+        limit = PROBE_MS if rec.failed and rec.retry_step < 3 else None
+        requested_at[path] = time.monotonic()
+        switched, done = relock(conn, rec.sid, rec.seat, rec.name, hold, limit)
+        rec.failed, rec.settled = False, True
+        if switched is None:
+            rec.verify_step = 0
+            arm(path, rec, 'settle', DM_SETTLE_S)
+            return
+        rec.acted, rec.retry_step = True, 0
+        say('session %s (%s): %s, %s' % (rec.sid, rec.name, prefix, done))
+        arm(path, rec, 'verify', step(VERIFY_DELAYS_S, rec.verify_step))
+        schedule_requests(path, rec, restart=switched)
+
+    def failed(path, rec, say, prefix, error):
+        rec.failed, rec.settled = True, False
+        say('session %s (%s): %s, not locked yet: %s'
+            % (rec.sid, rec.name, prefix, getattr(error, 'message', error)))
+        arm(path, rec, 'retry', step(RETRY_DELAYS_S, rec.retry_step))
+        rec.retry_step += 1
+        if rec.decided:
+            rec.acted = True
+            if not rec.request_step:
+                schedule_requests(path, rec)
 
     @guarded
     def check(path, rec):
-        # The grace check: the owner's settings once per lock, then a lock
-        # request that no locker took in GRACE_MS.
+        # The owner's settings once per lock, then a lock request that no
+        # locker took in GRACE_MS, or a lock that did not come about.
         rec.check = 0
         if pending.get(path) is not rec:
             return False
-        if rec.decided is None:
-            rec.decided = user_check(rec.uid, 'lock')
-            if pending.get(path) is not rec:
+        try:
+            if rec.decided is None:
+                rec.decided = user_check(rec.uid, 'lock')
+                if rec.decided[0] != 'lock':
+                    drop(path, 'not locked for this user')
+                    return False
+            if not unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
                 return False
-            if rec.decided[0] != 'lock':
-                drop(path, 'not locked for this user')
-                return False
-        if not unlocked_unity_session(props(conn, LOGIND, path, LOGIND_SESSION)):
-            return False
-        decision, switched = lock_session(conn, path, 'lock', False, rec.decided, say_for(rec))
-        if decision == 'nolock':
-            drop(path, 'not locked for this user')
-        elif decision == 'lock' and path in pending:
-            rec.acted = True
-            schedule_requests(path, rec, restart=switched)
+            if rec.check_kind == 'verify':
+                rec.verify_step += 1
+            attempt(path, rec, say_for(rec), 'lock request with no lock in place',
+                    lambda took: rec.failed or (not rec.settled and took > SLOW_S) or not still_open(conn, path))
+        except Exception as e:
+            failed(path, rec, say_for(rec), 'lock request with no lock in place', e)
         return False
 
     def track(path, p):
@@ -360,9 +494,31 @@ def watch():
             rec = pending[path] = Pending(p.get('Id', '?'), p.get('Seat', ('', '/'))[0], name,
                                           p.get('User', (None, '/'))[0])
         # One check per session at a time: repeated requests do not queue up.
+        now = time.monotonic()
         if not rec.check:
-            rec.check = GLib.timeout_add(GRACE_MS, check, path, rec)
+            arm(path, rec, 'grace', GRACE_MS / 1000)
+        elif (rec.check_kind in ('retry', 'verify') and rec.check_due > now + GRACE_MS / 1000
+                and now - requested_at.get(path, -10) >= 1):
+            arm(path, rec, rec.check_kind, GRACE_MS / 1000)
         return rec
+
+    def forget_unread(path):
+        timer = unread.pop(path, None)
+        if timer:
+            GLib.source_remove(timer)
+
+    @guarded
+    def read_again(path, n):
+        del unread[path]
+        try:
+            p = props(conn, LOGIND, path, LOGIND_SESSION)
+        except GLib.Error as e:
+            if 'UnknownObject' not in (Gio.DBusError.get_remote_error(e) or ''):
+                unread[path] = GLib.timeout_add_seconds(step(RETRY_DELAYS_S, n), read_again, path, n + 1)
+            return False
+        if unity_session(p) and not p.get('LockedHint', False):
+            track(path, p)
+        return False
 
     @guarded
     def on_lock(_conn, _sender, path, _iface, _member, _params):
@@ -372,7 +528,18 @@ def watch():
             if (now - unlocked_at.get(path, -10) < 1 and now - requested_at.get(path, -10) < 1
                     and requested_at[path] <= unlocked_at[path]):
                 return
-        p = props(conn, LOGIND, path, LOGIND_SESSION)
+        try:
+            p = props(conn, LOGIND, path, LOGIND_SESSION)
+        except GLib.Error as e:
+            log('%s: lock request, session not read yet: %s' % (path, e.message))
+            rec = pending.get(path)
+            if rec is None:
+                if path not in unread:
+                    unread[path] = GLib.timeout_add_seconds(RETRY_DELAYS_S[0], read_again, path, 1)
+            elif not rec.check:
+                arm(path, rec, 'grace', GRACE_MS / 1000)
+            return
+        forget_unread(path)
         if not unity_session(p) or p.get('LockedHint', False):
             return
         track(path, p)
@@ -380,6 +547,7 @@ def watch():
     @guarded
     def on_unlock(_conn, _sender, path, _iface, _member, _params):
         unlocked_at[path] = time.monotonic()
+        forget_unread(path)
         drop(path, 'unlocked')
 
     @guarded
@@ -396,13 +564,11 @@ def watch():
             # session turns active, so this is not one. No checks first.
             rec = pending[path]
             rec.acted = True
+            rec.verify_step = 0
             try:
-                requested_at[path] = time.monotonic()
-                _switched, done = relock(conn, rec.sid, rec.seat, rec.name)
-                log('session %s (%s): active with a lock pending, %s' % (rec.sid, rec.name, done))
-            except GLib.Error as e:
-                log('session %s (%s): active with a lock pending, not locked: %s'
-                    % (rec.sid, rec.name, e.message))
+                attempt(path, rec, log, 'active with a lock pending')
+            except Exception as e:
+                failed(path, rec, log, 'active with a lock pending', e)
             finally:
                 schedule_requests(path, rec, restart=True)
 
@@ -411,6 +577,7 @@ def watch():
         path = params.unpack()[1]
         unlocked_at.pop(path, None)
         requested_at.pop(path, None)
+        forget_unread(path)
         drop(path, 'session ended')
 
     @guarded
