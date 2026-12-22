@@ -1,3 +1,11 @@
+unity-session (49.4+unity14) resolute; urgency=medium
+
+  * Lock fallback: the sleep hook also asks logind for a lock when the
+    display manager does not answer, and the service asks the display
+    manager again until the session is locked (UNITY-20261221-001).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Tue, 22 Dec 2026 04:04:15 +0000
+
 unity-session (49.4+unity13) resolute; urgency=medium
 
   * Honour the turned-off, delay and condition keys of autostart entries:
