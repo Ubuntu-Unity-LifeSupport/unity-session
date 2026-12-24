@@ -2,8 +2,10 @@
 
 # Autostart entries launched by systemd in the Unity session that ask for
 # X-GNOME-AutoRestart: systemd's generated units have Restart=no.
+# zeitgeist-datahub does not ask for it; since the daemon no longer starts a
+# datahub (zeitgeist-no-datahub.conf), nothing else would bring one back.
 AUTORESTART = a11y-profile-manager-indicator-autostart nemo-unity-autostart \
-	onboard-autostart unity-indicator-appearance
+	onboard-autostart unity-indicator-appearance zeitgeist-datahub
 
 %:
 	dh $@
@@ -19,6 +21,8 @@ execute_after_dh_install:
 		debian/unity-session/usr/lib/systemd/user/unity7.service.d/50-unity-session-no-restart-on-x-loss.conf
 	install -D -m 644 unity-panel-service-stop-timeout.conf \
 		debian/unity-session/usr/lib/systemd/user/unity-panel-service.service.d/50-unity-session-stop-timeout.conf
+	install -D -m 644 zeitgeist-no-datahub.conf \
+		debian/unity-session/usr/lib/systemd/user/zeitgeist.service.d/50-unity-session-no-datahub.conf
 	install -D -m 644 app-gnome-scope.conf \
 		debian/unity-session/usr/lib/systemd/user/app-gnome-.scope.d/50-unity-session.conf
 	for unit in bamfdaemon unity-panel-service unity-settings-daemon indicator-keyboard; do \
