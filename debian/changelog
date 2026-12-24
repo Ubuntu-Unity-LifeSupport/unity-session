@@ -17,3 +17,216 @@ unity-session (49.4+unity15) resolute; urgency=medium
 
  -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Thu, 24 Dec 2026 06:47:15 +0000
 
+unity-session (49.4+unity14) resolute; urgency=medium
+
+  * Lock fallback: the sleep hook also asks logind for a lock when the
+    display manager does not answer, and the service asks the display
+    manager again until the session is locked (UNITY-20261221-001).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Tue, 22 Dec 2026 04:04:15 +0000
+
+unity-session (49.4+unity13) resolute; urgency=medium
+
+  * Honour the turned-off, delay and condition keys of autostart entries:
+    cinnamon-session starts such entries in the Unity session instead of
+    systemd, which ignores those keys (UNITY-20261202-005,
+    UNITY-20261202-004). Depends on cinnamon-session (>= 6.4.2-1+unity13).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sun, 20 Dec 2026 06:16:23 +0000
+
+unity-session (49.4+unity12) resolute; urgency=medium
+
+  * Start the session's screen locker without GL; it needs none
+    (UNITY-20261220-003).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sun, 20 Dec 2026 01:29:32 +0000
+
+unity-session (49.4+unity11) resolute; urgency=medium
+
+  * Screen locking is more reliable in the first seconds of a session and
+    while another program holds the keyboard: the screen locker starts
+    with the session (when it is enabled in the autostart settings) and a
+    lock request is kept until the screen locker has taken it
+    (UNITY-20261212-015).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sun, 20 Dec 2026 00:37:28 +0000
+
+unity-session (49.4+unity10) resolute; urgency=medium
+
+  * run-systemd-session: bring the user manager's input method environment
+    back to the session's at session start (UNITY-20261215-007). A user
+    manager that outlives a logout (a login again within ten seconds,
+    another session, linger) kept the previous session's GTK_IM_MODULE,
+    QT_IM_MODULE, XMODIFIERS and the like after an im-config mode change,
+    because the Xsession import only sets and a cinnamon-session that exits
+    late re-exports its old environment. The Xsession environment is
+    imported again, without the login-session variables, and an input
+    method variable the session does not have takes the user's
+    environment.d value or is unset (emptied in dbus-daemon).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 19 Dec 2026 22:23:41 +0000
+
+unity-session (49.4+unity9) resolute; urgency=medium
+
+  * Make Super+Space, the session's default layout-switch key, switch
+    keyboard layouts at the login and unlock screen too, instead of typing a
+    space into the password field: a LightDM greeter-setup-script adds the
+    xkb option grp:win_space_toggle to the greeter's X server
+    (UNITY-20261219-003). Where /etc/default/keyboard already sets a switch
+    key, such as Alt+Shift, both keys work there. With a single keyboard
+    layout, Super+Space at the greeter now types nothing instead of a space.
+  * debian/control: depend on x11-xkb-utils for setxkbmap.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 19 Dec 2026 20:35:36 +0000
+
+unity-session (49.4+unity8) resolute; urgency=medium
+
+  * Lock the session when a screen lock or a suspend is requested in the first
+    moments after login: a system service and a sleep hook lock an active Unity
+    session through LightDM when no screen locker has locked it, following the
+    user's lock-on-suspend and lock-screen settings (UNITY-20261218-001).
+  * debian/unity-session.postrm: when replaced by a version without the
+    service, stop it and remove its links and state.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 19 Dec 2026 14:52:01 +0000
+
+unity-session (49.4+unity7) resolute; urgency=medium
+
+  * Drop-ins 50-unity-session-no-restart-on-x-loss.conf for bamfdaemon,
+    unity-panel-service, unity-settings-daemon and indicator-keyboard, and
+    RestartPreventExitStatus=1 for the autostart programs that are restarted:
+    a program that exits because its X server is gone is no longer
+    restarted into the ending session (restart storms, bamf left unavailable
+    for the next session, a panel stalling for 15 s). A crash is still
+    restarted. The drop-ins apply to every session of the user manager
+    (UNITY-20261214-001).
+  * run-systemd-session: reset failed and stopped session units at session
+    start; the old loop never reset any, and a stopped unit kept the start
+    limit of the previous session.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Tue, 15 Dec 2026 21:52:13 +0000
+
+unity-session (49.4+unity6) resolute; urgency=medium
+
+  * Drop-in app-gnome-.scope.d/50-unity-session.conf: PartOf=
+    graphical-session.target, CollectMode=inactive-or-failed,
+    TimeoutStopSec=5s, the values gnome-session-common gives GNOME. An
+    app-gnome-*.scope had no PartOf in the Unity session and outlived the
+    logout while the user manager stayed. Nothing in the Unity session
+    creates such scopes yet; unity will place launched applications in
+    them (UNITY-20261212-022). A running user manager picks the drop-in
+    up at the next login (run-systemd-session reloads it). LibreOffice
+    with unsaved work, once the logout is confirmed, exits within about a
+    second and never reaches the 5 s limit (UNITY-20261214-008).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 14 Dec 2026 15:22:39 +0000
+
+unity-session (49.4+unity5) resolute; urgency=medium
+
+  * unity7.service drop-in 50-unity-session-no-restart-on-x-loss.conf:
+    RestartPreventExitStatus=1, TimeoutStopSec=15s. compiz exits with
+    status 1 when its X server goes away; restarting it then started a
+    compiz that blocked in D-Bus activations while the next session's
+    units were starting, so a lightdm restart under a starting session
+    held the next desktop for about 2 minutes. Crashes end with a signal
+    and are still restarted. Known limit: a crashed compiz whose restart
+    loses the race for the window manager selection exits 1 and stays
+    down until the next login (not seen in 20 crashes).
+    Measured on target2: the trigger pattern, 9 of 10 boots held about
+    2 minutes before, now 0 of 10 with a unity7 restart or a stop
+    timeout; after X loss the next desktop came in 7.6-10.2 s on a fresh
+    boot and 18-36 s on a boot with 30+ sessions, slowed by other units'
+    restart loops; one 5 s stop timeout of an autostart unit remains
+    (UNITY-20261212-020).
+  * unity-panel-service.service drop-in 50-unity-session-stop-timeout.conf:
+    TimeoutStopSec=15s. After an X loss unity-panel-service is still
+    restarted, and a restarted panel blocked in a synchronous D-Bus
+    activation ignored SIGTERM and held the next session until its 90 s
+    stop timeout (once, 96 s to the next desktop). The restart loop and
+    the synchronous activations remain (UNITY-20261214-001); the stop is
+    now bounded by 15 s instead of 90 s. A normal panel stop takes under
+    2 s. unity-panel-service-lockscreen.service is unchanged.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Mon, 14 Dec 2026 10:46:06 +0000
+
+unity-session (49.4+unity4) resolute; urgency=medium
+
+  * run-systemd-session: unset SESSION_MANAGER in the systemd user
+    manager before the session target starts and after it ends. A new
+    login that reused the user manager of an earlier session gave the
+    early autostart units the address of a gone XSMP socket, and
+    app-pulseaudio@autostart.service failed (UNITY-20261212-012).
+    Changes the script taken over from Ubuntu's gnome-session in 2016;
+    two graphical sessions of one user in one user manager stay
+    unsupported, as before.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Sat, 12 Dec 2026 18:45:20 +0000
+
+unity-session (49.4+unity3) resolute; urgency=medium
+
+  * unity.session: X-Unity-AutostartBySystemd=true. systemd's xdg-autostart
+    generator already launches the autostart entries; cinnamon-session
+    (>= 6.4.2-1+unity11) then launches only the X-systemd-skip entries and
+    compares the desktop names one by one, so every entry has one launcher
+    (UNITY-20261017-001).
+  * Drop-ins for the systemd-launched autostart entries that ask for
+    X-GNOME-AutoRestart (a11y-profile-manager-indicator, nemo-desktop,
+    onboard, unity-indicator-appearance): Restart=on-failure, RestartSec=1s.
+  * Depends cinnamon-session (>= 6.4.2-1+unity11), unity-settings-daemon
+    (>= 15.04.1+21.10.20220802-0ubuntu7+unity18); Breaks light-locker
+    (<< 1.8.0-3ubuntu4+unity6), which has no Unity-only autostart entry.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Wed, 02 Dec 2026 17:52:47 +0000
+
+unity-session (49.4+unity2) resolute; urgency=medium
+
+  * Recommends libunity-gtk4-menu0, the Unity session's GTK4 global menu
+    library, next to libgtk-nocsd0. It is our own package, not in the
+    archive, and nothing pulled it, so no Unity installation got the
+    GTK4 menu (UNITY-20260927-037).
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Tue, 13 Oct 2026 15:16:48 +0000
+
+unity-session (49.4+unity1) resolute; urgency=medium
+
+  * run-systemd-session: stop graphical-session.target at session start
+    only when it is not inactive. Stopping it anyway killed gvfs-daemon
+    while ibus-daemon was activating it, and the desktop stayed black
+    for two minutes after some logins.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Thu, 24 Sep 2026 20:07:10 +0000
+
+unity-session (49.4) resolute; urgency=medium
+
+  * Replace in Recommends gtk3-nocsd with libgtk-nocsd0 (LP: #2146557)
+  * Remove unused Recommends session-migration (LP: #2146558)
+
+ -- Tomasz Jeruzalski <tomekdev17@gmail.com>  Tue, 31 Mar 2026 21:34:42 +0200
+
+unity-session (49.3) resolute; urgency=medium
+
+  * Start XDG autostart apps using xdg-desktop-autostart.target
+  * Ship gsettings override to hide Onboard by default
+  * Set default switch- and move-to-workspace keybindings in gsettings override
+
+ -- Alfred Neumayer <dev.beidl@gmail.com>  Tue, 25 Nov 2025 00:53:33 +0100
+
+unity-session (49.2) questing; urgency=medium
+
+  * Move Exec= from unity.desktop into its own script.
+
+ -- Rudra Saraswat <rs2009@ubuntu.com>  Wed, 17 Sep 2025 20:36:03 +0100
+
+unity-session (49.1) questing; urgency=medium
+
+  * Relicense under GPL-2.0-only
+
+ -- Alessandro Astone <alessandro.astone@canonical.com>  Fri, 08 Aug 2025 12:54:28 +0200
+
+unity-session (49) questing; urgency=medium
+
+  * Pull the unity-session package from the gnome-session source package
+    into its own source package. (LP: #2119374)
+  * Switch to using cinnamon-session, an old fork of gnome-session.
+
+ -- Alessandro Astone <alessandro.astone@canonical.com>  Thu, 07 Aug 2025 17:48:15 +0200
