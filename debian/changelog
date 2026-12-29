@@ -1,3 +1,13 @@
+unity-session (49.4+unity17) resolute; urgency=medium
+
+  * After some logins the desktop icons were shifted to the left and up by
+    the size of the Launcher and the panel, partly behind them. The icons
+    are now started after the panel and the Launcher have reserved their
+    place, at the latest after 90 seconds (UNITY-20261223-008).
+  * Depends: x11-utils and x11-xserver-utils, for this wait.
+
+ -- Ubuntu Unity Life Support <mihail.rozshko@gmail.com>  Tue, 29 Dec 2026 10:33:46 +0000
+
 unity-session (49.4+unity16) resolute; urgency=medium
 
   * Folders open in Nemo again after another program that also handles
