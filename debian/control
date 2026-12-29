@@ -19,6 +19,9 @@ Depends: dbus-user-session,
          systemd,
          unity,
          unity-settings-daemon (>= 15.04.1+21.10.20220802-0ubuntu7+unity18),
+# xprop and xrandr, for the start of nemo-desktop
+         x11-utils,
+         x11-xserver-utils,
 # setxkbmap, for the greeter keyboard setup script
          x11-xkb-utils,
          ${misc:Depends}

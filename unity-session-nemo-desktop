@@ -1,0 +1,32 @@
+#!/bin/sh
+# Start nemo-desktop when the panel and the Launcher have reserved their place.
+# Started before that, it can put the icons where the panel and the Launcher
+# will be, and they stay there for the session. It starts anyway after 30
+# seconds without a work area (no window manager), or after 90 seconds in which
+# nothing was reserved.
+
+# true if the work area of some monitor ($1: x, y, width, height of each) is
+# smaller than the monitor
+reserved() {
+    monitors=$(xrandr --current --listactivemonitors 2>/dev/null |
+        sed -n 's|^.* \([0-9]*\)/[0-9]*x\([0-9]*\)/[0-9]*+\([0-9]*\)+\([0-9]*\) .*|\3, \4, \1, \2|p')
+    [ -n "$monitors" ] &&
+        echo "$1" | sed 's/\(\([0-9]*, \)\{3\}[0-9]*\), /\1\n/g' | grep -qvxF "$monitors"
+}
+
+seconds() { read -r up _ < /proc/uptime; echo "${up%.*}"; }
+
+start=$(seconds)
+last=
+while :; do
+    now=$(xprop -root _GTK_WORKAREAS_D0 2>/dev/null)
+    case $now in
+    *" = "*) limit=90; [ "$now" = "$last" ] && reserved "${now#* = }" && break ;;
+    *) limit=30 ;;
+    esac
+    [ $(($(seconds) - start)) -lt $limit ] || break
+    last=$now
+    sleep 0.5
+done
+
+exec nemo-desktop "$@"

@@ -2,7 +2,7 @@
 Type=Application
 Name=Nemo
 Comment=Start Nemo desktop at log in
-Exec=nemo-desktop
+Exec=/usr/libexec/unity-session-nemo-desktop
 OnlyShowIn=Unity;
 AutostartCondition=GSettings org.nemo.desktop show-desktop-icons
 X-GNOME-AutoRestart=true
