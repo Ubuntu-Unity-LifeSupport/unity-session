@@ -4,8 +4,13 @@
 # X-GNOME-AutoRestart: systemd's generated units have Restart=no.
 # zeitgeist-datahub does not ask for it; since the daemon no longer starts a
 # datahub (zeitgeist-no-datahub.conf), nothing else would bring one back.
+# The others do not ask for it either: without the PolicyKit agent no program
+# can ask for the password until the next login.
 AUTORESTART = a11y-profile-manager-indicator-autostart nemo-unity-autostart \
-	onboard-autostart unity-indicator-appearance zeitgeist-datahub
+	onboard-autostart unity-indicator-appearance zeitgeist-datahub \
+	ayatana-indicator-messages indicator-application nm-applet \
+	org.gnome.Evolution-alarm-notify polkit-gnome-authentication-agent-1 \
+	unity-fallback-mount-helper
 
 %:
 	dh $@
